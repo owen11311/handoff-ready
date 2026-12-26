@@ -172,7 +172,45 @@ def _is_placeholder(item: str) -> bool:
     return text.startswith("<") and text.endswith(">")
 
 
-def check_text(text: str, path: Path, max_lines: int = 200) -> Report:
+DATE_RE = re.compile(r"\b20\d{2}[-/]\d{1,2}[-/]\d{1,2}\b")
+EVIDENCE_RE = re.compile(
+    r"(?i)verified|tested|tests? pass|confirmed|checked|evidence|"
+    r"确认|验证|核对|实测|测试通过|確認|検証|テスト"
+)
+CONDITION_RE = re.compile(
+    r"(?i)\bif\b|\bwhen\b|\bonce\b|\bafter\b|\bbefore\b|\buntil\b|"
+    r"如果|若|之后|之前|条件|場合|たら|まで|確認したら"
+)
+
+
+def _freshness_warnings(lines, fenced, sections):
+    """Form can be complete while content is stale. Warn, never fail:
+    no date anywhere, Done without evidence, Next without conditions."""
+    issues = []
+    visible = "\n".join(
+        line for i, line in enumerate(lines, 1) if i not in fenced
+    )
+    if not DATE_RE.search(visible):
+        issues.append(Issue(
+            "warning", "no-date",
+            "no date found; add a last-verified date so the next reader can judge freshness",
+        ))
+    for key, pattern, code, message in (
+        ("done", EVIDENCE_RE, "done-no-evidence",
+         "section 'done' states completion without evidence; say how it was verified"),
+        ("next", CONDITION_RE, "next-no-condition",
+         "section 'next' has no start/stop condition; say when to begin and when to stop"),
+    ):
+        if key in sections:
+            heading_line, body = sections[key]
+            meaningful = _meaningful_body(body)
+            if meaningful and not all(_is_placeholder(i) for i in meaningful):
+                if not pattern.search("\n".join(meaningful)):
+                    issues.append(Issue("warning", code, message, heading_line))
+    return issues
+
+
+def check_text(text: str, path: Path, max_lines: int = 200, freshness: bool = True) -> Report:
     report = Report(path=str(path))
     lines = text.splitlines()
     fenced = _fenced_lines(lines)
@@ -235,6 +273,9 @@ def check_text(text: str, path: Path, max_lines: int = 200) -> Report:
                     )
                 )
 
+    if freshness:
+        report.issues.extend(_freshness_warnings(lines, fenced, sections))
+
     if max_lines > 0 and len(lines) > max_lines:
         report.issues.append(
             Issue(
@@ -247,11 +288,16 @@ def check_text(text: str, path: Path, max_lines: int = 200) -> Report:
     return report
 
 
-def check_file(path: Path, max_lines: int = 200) -> Report:
-    return check_text(path.read_text(encoding="utf-8"), path, max_lines=max_lines)
+def check_file(path: Path, max_lines: int = 200, freshness: bool = True) -> Report:
+    return check_text(
+        path.read_text(encoding="utf-8"), path,
+        max_lines=max_lines, freshness=freshness,
+    )
 
 
 TEMPLATE = """# Handoff: <task name>
+
+Last verified: <YYYY-MM-DD>
 
 ## Done
 - <what is finished, and where the result lives>

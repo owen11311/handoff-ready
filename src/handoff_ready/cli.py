@@ -31,6 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="treat warnings as failures (exit 1)",
     )
     check.add_argument(
+        "--no-freshness",
+        action="store_true",
+        help="skip freshness warnings (date, done evidence, next conditions)",
+    )
+    check.add_argument(
         "--max-lines",
         type=int,
         default=200,
@@ -74,11 +79,13 @@ def main(argv: list[str] | None = None) -> int:
             if str(path) == "-":
                 reports.append(
                     check_text(
-                        sys.stdin.read(), Path("<stdin>"), max_lines=args.max_lines
+                        sys.stdin.read(), Path("<stdin>"),
+                        max_lines=args.max_lines,
+                        freshness=not args.no_freshness,
                     )
                 )
             else:
-                reports.append(check_file(path, max_lines=args.max_lines))
+                reports.append(check_file(path, max_lines=args.max_lines, freshness=not args.no_freshness))
         except OSError as exc:
             print(f"cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
             return 2
