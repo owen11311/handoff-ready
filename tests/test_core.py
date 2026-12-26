@@ -8,11 +8,13 @@ from handoff_ready.core import TEMPLATE, check_text  # noqa: E402
 
 GOOD = """# Handoff
 
+Last verified: 2026-12-27
+
 ## Done
-- Export finished, result in reports/final.csv
+- Export finished and verified, result in reports/final.csv
 
 ## Next
-- Send the summary to the reviewer
+- After the reviewer confirms, send the summary
 
 ## Pitfalls
 - The upstream API times out after 30 seconds; retry once, then stop
@@ -51,11 +53,11 @@ class CheckTextTests(unittest.TestCase):
         self.assertIn("missing-section", self.codes(text))
 
     def test_empty_section_is_error(self):
-        text = GOOD.replace("- Send the summary to the reviewer\n", "")
+        text = GOOD.replace("- After the reviewer confirms, send the summary\n", "")
         self.assertIn("empty-section", self.codes(text))
 
     def test_placeholder_section_is_error(self):
-        text = GOOD.replace("- Send the summary to the reviewer", "- TODO")
+        text = GOOD.replace("- After the reviewer confirms, send the summary", "- TODO")
         self.assertIn("placeholder-section", self.codes(text))
 
     def test_secret_is_flagged_without_echoing_it(self):
@@ -116,3 +118,22 @@ class CheckTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class FreshnessTests(unittest.TestCase):
+    def test_stale_form_warns_but_passes(self):
+        text = "# H\n\n## Done\n- shipped it\n\n## Next\n- do the thing\n\n## Pitfalls\n- none known\n"
+        report = check_text(text, Path("h.md"))
+        codes = {i.code for i in report.warnings}
+        self.assertTrue({"no-date", "done-no-evidence", "next-no-condition"} <= codes)
+        self.assertTrue(report.ok)
+
+    def test_fresh_form_is_quiet(self):
+        text = ("# H\n\nLast verified: 2026-12-27\n\n## Done\n- shipped, tests pass\n\n"
+                "## Next\n- if CI is green, tag the release\n\n## Pitfalls\n- none known\n")
+        self.assertEqual(check_text(text, Path("h.md")).issues, [])
+
+    def test_freshness_can_be_disabled(self):
+        text = "# H\n\n## Done\n- shipped it\n\n## Next\n- do the thing\n\n## Pitfalls\n- none\n"
+        self.assertEqual(check_text(text, Path("h.md"), freshness=False).issues, [])
