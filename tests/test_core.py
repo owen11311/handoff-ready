@@ -4,7 +4,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from handoff_ready.core import check_text  # noqa: E402
+from handoff_ready.core import TEMPLATE, check_text  # noqa: E402
 
 GOOD = """# Handoff
 
@@ -73,6 +73,45 @@ class CheckTextTests(unittest.TestCase):
     def test_external_link_is_ignored(self):
         text = GOOD + "\n[docs](https://example.com/docs)\n"
         self.assertEqual(self.check(text).issues, [])
+
+    def test_unfilled_template_fails(self):
+        # The generated template must not pass its own check.
+        self.assertIn("placeholder-section", self.codes(TEMPLATE))
+
+    def test_japanese_headings_pass(self):
+        text = (
+            "# 引き継ぎ\n\n## 完了\n- レポート生成済み\n\n"
+            "## 次のステップ\n- レビュー待ち\n\n"
+            "## 注意点\n- APIは30秒でタイムアウトする\n"
+        )
+        self.assertTrue(self.check(text).ok)
+
+    def test_headings_inside_code_fence_do_not_count(self):
+        text = (
+            "# Handoff\n\n```markdown\n## Done\n- example only\n"
+            "## Next\n- example only\n## Pitfalls\n- example only\n```\n"
+        )
+        self.assertIn("missing-section", self.codes(text))
+
+    def test_links_inside_code_fence_are_ignored(self):
+        text = GOOD + "\n```\n[example](missing/file.md)\n```\n"
+        self.assertEqual(self.check(text).issues, [])
+
+    def test_more_secret_shapes_are_flagged(self):
+        samples = [
+            "token: xoxb-1234567890-abcdefghij",
+            "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789",
+            "api_key = abcdefghijklmnopqrstuvwxyz012345",
+        ]
+        for sample in samples:
+            with self.subTest(sample=sample.split()[0]):
+                self.assertIn("possible-secret", self.codes(GOOD + "\n" + sample + "\n"))
+
+    def test_max_lines_is_configurable(self):
+        report = check_text(GOOD, Path("HANDOFF.md"), max_lines=5)
+        self.assertIn("too-long", [i.code for i in report.issues])
+        report = check_text(GOOD, Path("HANDOFF.md"), max_lines=0)
+        self.assertNotIn("too-long", [i.code for i in report.issues])
 
 
 if __name__ == "__main__":
