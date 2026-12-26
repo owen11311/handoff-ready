@@ -10,9 +10,18 @@ from urllib.parse import unquote, urlparse
 # A resumable handoff answers three questions, in English or Chinese:
 # what is done, what is next, and what will bite the next person.
 REQUIRED_SECTIONS: dict[str, tuple[str, ...]] = {
-    "done": ("done", "completed", "已完成", "完成情况"),
-    "next": ("next", "next steps", "下一步", "后续"),
-    "pitfalls": ("pitfalls", "risks", "gotchas", "坑", "风险", "注意事项"),
+    "done": ("done", "completed", "已完成", "完成情况", "完了", "やったこと"),
+    "next": ("next", "next steps", "下一步", "后续", "次のステップ", "次にやること"),
+    "pitfalls": (
+        "pitfalls",
+        "risks",
+        "gotchas",
+        "坑",
+        "风险",
+        "注意事项",
+        "注意点",
+        "落とし穴",
+    ),
 }
 
 PLACEHOLDERS = {"todo", "tbd", "待填", "待补充", "xxx", "...", "…"}
@@ -22,9 +31,20 @@ SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("OpenAI-style API key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b")),
     ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    (
+        "JWT",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    ),
+    ("bearer token", re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}")),
     (
         "password assignment",
         re.compile(r"(?i)\b(?:password|passwd|pwd)\s*[:=]\s*\S+"),
+    ),
+    (
+        "API key assignment",
+        re.compile(r"(?i)\b(?:api[_-]?key|access[_-]?token|secret)\s*[:=]\s*[\"']?[A-Za-z0-9._~+/=-]{16,}"),
     ),
 )
 
@@ -91,12 +111,34 @@ def _section_key(heading: str) -> str | None:
     return None
 
 
-def _parse_sections(lines: list[str]) -> dict[str, tuple[int, list[str]]]:
+FENCE_RE = re.compile(r"^\s*(```|~~~)")
+
+
+def _fenced_lines(lines: list[str]) -> set[int]:
+    """Line numbers inside fenced code blocks (``` or ~~~), fences included."""
+    fenced: set[int] = set()
+    in_fence = False
+    for index, line in enumerate(lines, start=1):
+        if FENCE_RE.match(line):
+            fenced.add(index)
+            in_fence = not in_fence
+        elif in_fence:
+            fenced.add(index)
+    return fenced
+
+
+def _parse_sections(
+    lines: list[str], fenced: set[int]
+) -> dict[str, tuple[int, list[str]]]:
     """Return {section_key: (heading_line_number, body_lines)}."""
     sections: dict[str, tuple[int, list[str]]] = {}
     current_key: str | None = None
     current_level = 0
     for index, line in enumerate(lines, start=1):
+        if index in fenced:
+            # Example headings inside code blocks are not real sections,
+            # and code does not count as section content.
+            continue
         match = HEADING_RE.match(line)
         if match:
             level = len(match.group(1))
@@ -122,10 +164,19 @@ def _meaningful_body(body: list[str]) -> list[str]:
     return meaningful
 
 
-def check_text(text: str, path: Path) -> Report:
+def _is_placeholder(item: str) -> bool:
+    text = item.strip(" .。").lower()
+    if text in PLACEHOLDERS:
+        return True
+    # Unfilled template text such as "<what is finished, and where>".
+    return text.startswith("<") and text.endswith(">")
+
+
+def check_text(text: str, path: Path, max_lines: int = 200) -> Report:
     report = Report(path=str(path))
     lines = text.splitlines()
-    sections = _parse_sections(lines)
+    fenced = _fenced_lines(lines)
+    sections = _parse_sections(lines, fenced)
 
     for key, aliases in REQUIRED_SECTIONS.items():
         if key not in sections:
@@ -143,7 +194,7 @@ def check_text(text: str, path: Path) -> Report:
             report.issues.append(
                 Issue("error", "empty-section", f"section '{key}' is empty", heading_line)
             )
-        elif all(item.strip(" .。").lower() in PLACEHOLDERS for item in meaningful):
+        elif all(_is_placeholder(item) for item in meaningful):
             report.issues.append(
                 Issue(
                     "error",
@@ -167,6 +218,8 @@ def check_text(text: str, path: Path) -> Report:
                 )
 
     for index, line in enumerate(lines, start=1):
+        if index in fenced:
+            continue
         for target in LINK_RE.findall(line):
             parsed = urlparse(target)
             if parsed.scheme or target.startswith("#") or target.startswith("mailto:"):
@@ -182,20 +235,20 @@ def check_text(text: str, path: Path) -> Report:
                     )
                 )
 
-    if len(lines) > 200:
+    if max_lines > 0 and len(lines) > max_lines:
         report.issues.append(
             Issue(
                 "warning",
                 "too-long",
-                f"handoff is {len(lines)} lines; the next reader pays for every line, consider trimming to what is needed to resume",
+                f"handoff is {len(lines)} lines (limit {max_lines}); the next reader pays for every line, consider trimming to what is needed to resume",
             )
         )
 
     return report
 
 
-def check_file(path: Path) -> Report:
-    return check_text(path.read_text(encoding="utf-8"), path)
+def check_file(path: Path, max_lines: int = 200) -> Report:
+    return check_text(path.read_text(encoding="utf-8"), path, max_lines=max_lines)
 
 
 TEMPLATE = """# Handoff: <task name>

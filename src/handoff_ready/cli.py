@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .core import TEMPLATE, check_file
+from .core import TEMPLATE, check_file, check_text
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -19,13 +19,22 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"handoff-ready {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    check = sub.add_parser("check", help="check one or more handoff files")
+    check = sub.add_parser(
+        "check",
+        help="check handoff files, directories (searched recursively for .md), or - for stdin",
+    )
     check.add_argument("files", nargs="+", type=Path)
     check.add_argument("--format", choices=("text", "json"), default="text")
     check.add_argument(
         "--strict",
         action="store_true",
         help="treat warnings as failures (exit 1)",
+    )
+    check.add_argument(
+        "--max-lines",
+        type=int,
+        default=200,
+        help="warn when a handoff is longer than this many lines (0 disables)",
     )
 
     init = sub.add_parser("init", help="write a handoff template")
@@ -46,10 +55,30 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wrote template: {args.file}")
         return 0
 
-    reports = []
+    paths: list[Path] = []
     for path in args.files:
+        if str(path) == "-":
+            paths.append(path)
+        elif path.is_dir():
+            found = sorted(path.rglob("*.md"))
+            if not found:
+                print(f"no .md files under {path}", file=sys.stderr)
+                return 2
+            paths.extend(found)
+        else:
+            paths.append(path)
+
+    reports = []
+    for path in paths:
         try:
-            reports.append(check_file(path))
+            if str(path) == "-":
+                reports.append(
+                    check_text(
+                        sys.stdin.read(), Path("<stdin>"), max_lines=args.max_lines
+                    )
+                )
+            else:
+                reports.append(check_file(path, max_lines=args.max_lines))
         except OSError as exc:
             print(f"cannot read {path}: {exc.strerror or exc}", file=sys.stderr)
             return 2
