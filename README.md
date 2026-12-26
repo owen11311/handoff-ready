@@ -14,7 +14,8 @@ A resumable handoff answers three questions:
 catches two common accidents: secrets pasted into a shared note, and local
 file links that no longer point anywhere.
 
-Chinese headings are supported too: `已完成` / `下一步` / `坑`.
+Chinese headings are supported too: `已完成` / `下一步` / `坑`, and
+Japanese: `完了` / `次のステップ` / `注意点`.
 
 ## Install
 
@@ -41,6 +42,13 @@ handoff-ready check --format json HANDOFF.md
 
 # Treat warnings (broken local links, very long notes) as failures
 handoff-ready check --strict HANDOFF.md
+
+# Check every .md handoff under a directory, or read one from stdin
+handoff-ready check docs/handoffs/
+cat HANDOFF.md | handoff-ready check -
+
+# Adjust the length warning (default 200 lines, 0 disables)
+handoff-ready check --max-lines 120 HANDOFF.md
 
 # Start a new handoff from the template
 handoff-ready init HANDOFF.md
