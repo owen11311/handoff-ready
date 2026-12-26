@@ -1,0 +1,211 @@
+"""Core checks for handoff-ready. Standard library only."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+# A resumable handoff answers three questions, in English or Chinese:
+# what is done, what is next, and what will bite the next person.
+REQUIRED_SECTIONS: dict[str, tuple[str, ...]] = {
+    "done": ("done", "completed", "已完成", "完成情况"),
+    "next": ("next", "next steps", "下一步", "后续"),
+    "pitfalls": ("pitfalls", "risks", "gotchas", "坑", "风险", "注意事项"),
+}
+
+PLACEHOLDERS = {"todo", "tbd", "待填", "待补充", "xxx", "...", "…"}
+
+SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+    ("OpenAI-style API key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
+    ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b")),
+    ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    (
+        "password assignment",
+        re.compile(r"(?i)\b(?:password|passwd|pwd)\s*[:=]\s*\S+"),
+    ),
+)
+
+HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+LIST_PREFIX_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+@dataclass
+class Issue:
+    level: str  # "error" or "warning"
+    code: str
+    message: str
+    line: int | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "level": self.level,
+            "code": self.code,
+            "message": self.message,
+            "line": self.line,
+        }
+
+
+@dataclass
+class Report:
+    path: str
+    issues: list[Issue] = field(default_factory=list)
+
+    @property
+    def errors(self) -> list[Issue]:
+        return [i for i in self.issues if i.level == "error"]
+
+    @property
+    def warnings(self) -> list[Issue]:
+        return [i for i in self.issues if i.level == "warning"]
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+    def to_dict(self) -> dict:
+        return {
+            "path": self.path,
+            "ok": self.ok,
+            "errors": len(self.errors),
+            "warnings": len(self.warnings),
+            "issues": [i.to_dict() for i in self.issues],
+        }
+
+
+def _normalise_heading(text: str) -> str:
+    text = re.sub(r"[*_`]", "", text).strip().lower()
+    text = re.sub(r"^\d+[.)、\s]*", "", text)
+    return text.strip(" :：")
+
+
+def _section_key(heading: str) -> str | None:
+    normalised = _normalise_heading(heading)
+    for key, aliases in REQUIRED_SECTIONS.items():
+        for alias in aliases:
+            if normalised == alias or normalised.startswith(alias + " ") or normalised.startswith(alias + "：") or normalised.startswith(alias + ":"):
+                return key
+    return None
+
+
+def _parse_sections(lines: list[str]) -> dict[str, tuple[int, list[str]]]:
+    """Return {section_key: (heading_line_number, body_lines)}."""
+    sections: dict[str, tuple[int, list[str]]] = {}
+    current_key: str | None = None
+    current_level = 0
+    for index, line in enumerate(lines, start=1):
+        match = HEADING_RE.match(line)
+        if match:
+            level = len(match.group(1))
+            key = _section_key(match.group(2))
+            if key is not None and key not in sections:
+                sections[key] = (index, [])
+                current_key, current_level = key, level
+                continue
+            if current_key is not None and level <= current_level:
+                current_key = None
+            continue
+        if current_key is not None:
+            sections[current_key][1].append(line)
+    return sections
+
+
+def _meaningful_body(body: list[str]) -> list[str]:
+    meaningful = []
+    for line in body:
+        text = LIST_PREFIX_RE.sub("", line).strip()
+        if text:
+            meaningful.append(text)
+    return meaningful
+
+
+def check_text(text: str, path: Path) -> Report:
+    report = Report(path=str(path))
+    lines = text.splitlines()
+    sections = _parse_sections(lines)
+
+    for key, aliases in REQUIRED_SECTIONS.items():
+        if key not in sections:
+            report.issues.append(
+                Issue(
+                    "error",
+                    "missing-section",
+                    f"missing required section '{key}' (accepted headings: {', '.join(aliases)})",
+                )
+            )
+            continue
+        heading_line, body = sections[key]
+        meaningful = _meaningful_body(body)
+        if not meaningful:
+            report.issues.append(
+                Issue("error", "empty-section", f"section '{key}' is empty", heading_line)
+            )
+        elif all(item.strip(" .。").lower() in PLACEHOLDERS for item in meaningful):
+            report.issues.append(
+                Issue(
+                    "error",
+                    "placeholder-section",
+                    f"section '{key}' contains only placeholder text",
+                    heading_line,
+                )
+            )
+
+    for index, line in enumerate(lines, start=1):
+        for label, pattern in SECRET_PATTERNS:
+            if pattern.search(line):
+                # Never echo the matched secret back into logs or CI output.
+                report.issues.append(
+                    Issue(
+                        "error",
+                        "possible-secret",
+                        f"possible {label} on this line; remove it before sharing the handoff",
+                        index,
+                    )
+                )
+
+    for index, line in enumerate(lines, start=1):
+        for target in LINK_RE.findall(line):
+            parsed = urlparse(target)
+            if parsed.scheme or target.startswith("#") or target.startswith("mailto:"):
+                continue
+            local = unquote(parsed.path)
+            if local and not (path.parent / local).exists():
+                report.issues.append(
+                    Issue(
+                        "warning",
+                        "broken-local-link",
+                        f"local link target does not exist: {target}",
+                        index,
+                    )
+                )
+
+    if len(lines) > 200:
+        report.issues.append(
+            Issue(
+                "warning",
+                "too-long",
+                f"handoff is {len(lines)} lines; the next reader pays for every line, consider trimming to what is needed to resume",
+            )
+        )
+
+    return report
+
+
+def check_file(path: Path) -> Report:
+    return check_text(path.read_text(encoding="utf-8"), path)
+
+
+TEMPLATE = """# Handoff: <task name>
+
+## Done
+- <what is finished, and where the result lives>
+
+## Next
+- <the single next step, in execution order>
+
+## Pitfalls
+- <failed approaches, unreliable sources, known risks, unfinished parts>
+"""
