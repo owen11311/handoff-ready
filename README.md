@@ -71,6 +71,13 @@ HANDOFF.md:7: error [placeholder-section] section 'next' contains only placehold
 | `possible-secret` | error | API key, token, private key, or password assignment in the note (the secret itself is never printed) |
 | `broken-local-link` | warning | Relative Markdown link target does not exist |
 | `too-long` | warning | Note over 200 lines — the next reader pays for every line |
+| `no-date` | warning | No date anywhere — the next reader cannot judge freshness |
+| `done-no-evidence` | warning | Done claims completion without saying how it was verified |
+| `next-no-condition` | warning | Next has no start/stop condition |
+
+Freshness warnings separate "formally complete" from "safe to act on":
+a note can have every section filled in and still be stale. They warn,
+never fail; `--no-freshness` turns them off.
 
 ## Why
 

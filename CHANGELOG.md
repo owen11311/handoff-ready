@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Freshness warnings (never failures): `no-date` when the note carries no
+  date, `done-no-evidence` when Done claims completion without saying how
+  it was verified, `next-no-condition` when Next has no start/stop
+  condition. Suggested by a reader: separate "formally complete" from
+  "safe to act on". `--no-freshness` disables them.
+- Template now includes a `Last verified: <YYYY-MM-DD>` line.
+
 ## 0.2.0
 
 - Fix: the generated template no longer passes its own check — unfilled
