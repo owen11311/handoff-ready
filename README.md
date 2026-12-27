@@ -79,6 +79,13 @@ Freshness warnings separate "formally complete" from "safe to act on":
 a note can have every section filled in and still be stale. They warn,
 never fail; `--no-freshness` turns them off.
 
+When a clue is found, the report shows the exact line it picked up
+(`clue [date] ...`, `clue [done-evidence] ...`, `clue [next-condition] ...`)
+so a human can judge whether it is real evidence or boilerplate — a
+deadline is not a last-verified date, and "confirmed" without saying what
+was looked at is not evidence. The machine shows its clues; the reader
+makes the call.
+
 ## Why
 
 Handoffs fail quietly. A note that says "mostly done, TODO" forces the next

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- The report now shows the freshness clues it picked up, verbatim:
+  `clue [date]`, `clue [done-evidence]`, and `clue [next-condition]`
+  lines (also in JSON output under `clues`). A keyword hit can still be
+  boilerplate — a deadline is not a last-verified date — so instead of
+  stricter patterns, the machine shows its evidence and the reader
+  judges. Suggested by the same reader as the freshness warnings.
+
 ## 0.3.0
 
 - Freshness warnings (never failures): `no-date` when the note carries no

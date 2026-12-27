@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "handoff-ready"
-version = "0.3.0"
+version = "0.4.0"
 description = "Check that a Markdown handoff note can actually be resumed by the next person or agent"
 readme = "README.md"
 requires-python = ">=3.10"
