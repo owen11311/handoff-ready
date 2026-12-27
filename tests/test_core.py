@@ -137,3 +137,19 @@ class FreshnessTests(unittest.TestCase):
     def test_freshness_can_be_disabled(self):
         text = "# H\n\n## Done\n- shipped it\n\n## Next\n- do the thing\n\n## Pitfalls\n- none\n"
         self.assertEqual(check_text(text, Path("h.md"), freshness=False).issues, [])
+
+
+class ClueTests(unittest.TestCase):
+    def test_clues_shown_verbatim(self):
+        text = ("# H\n\nLast verified: 2026-12-27\n\n## Done\n- shipped, tests pass\n\n"
+                "## Next\n- if CI is green, tag it\n\n## Pitfalls\n- none\n")
+        report = check_text(text, Path("h.md"))
+        kinds = {c.kind: c.text for c in report.clues}
+        self.assertIn("2026-12-27", kinds["date"])
+        self.assertEqual(kinds["done-evidence"], "shipped, tests pass")
+        self.assertEqual(kinds["next-condition"], "if CI is green, tag it")
+        self.assertEqual(report.issues, [])
+
+    def test_no_clues_when_freshness_off(self):
+        report = check_text(GOOD, Path("h.md"), freshness=False)
+        self.assertEqual(report.clues, [])
