@@ -70,9 +70,23 @@ class Issue:
 
 
 @dataclass
+class Clue:
+    """A freshness clue the checker picked up, shown verbatim so a human
+    can judge whether it is real evidence or boilerplate."""
+
+    kind: str  # "date", "done-evidence", or "next-condition"
+    text: str
+    line: int | None = None
+
+    def to_dict(self) -> dict:
+        return {"kind": self.kind, "text": self.text, "line": self.line}
+
+
+@dataclass
 class Report:
     path: str
     issues: list[Issue] = field(default_factory=list)
+    clues: list[Clue] = field(default_factory=list)
 
     @property
     def errors(self) -> list[Issue]:
@@ -93,6 +107,7 @@ class Report:
             "errors": len(self.errors),
             "warnings": len(self.warnings),
             "issues": [i.to_dict() for i in self.issues],
+            "clues": [c.to_dict() for c in self.clues],
         }
 
 
@@ -187,6 +202,11 @@ def _freshness_warnings(lines, fenced, sections):
     """Form can be complete while content is stale. Warn, never fail:
     no date anywhere, Done without evidence, Next without conditions."""
     issues = []
+    clues = []
+    for i, line in enumerate(lines, 1):
+        if i not in fenced and DATE_RE.search(line):
+            clues.append(Clue("date", line.strip(), i))
+            break
     visible = "\n".join(
         line for i, line in enumerate(lines, 1) if i not in fenced
     )
@@ -195,19 +215,24 @@ def _freshness_warnings(lines, fenced, sections):
             "warning", "no-date",
             "no date found; add a last-verified date so the next reader can judge freshness",
         ))
-    for key, pattern, code, message in (
+    for key, pattern, code, message, kind in (
         ("done", EVIDENCE_RE, "done-no-evidence",
-         "section 'done' states completion without evidence; say how it was verified"),
+         "section 'done' states completion without evidence; say how it was verified",
+         "done-evidence"),
         ("next", CONDITION_RE, "next-no-condition",
-         "section 'next' has no start/stop condition; say when to begin and when to stop"),
+         "section 'next' has no start/stop condition; say when to begin and when to stop",
+         "next-condition"),
     ):
         if key in sections:
             heading_line, body = sections[key]
             meaningful = _meaningful_body(body)
             if meaningful and not all(_is_placeholder(i) for i in meaningful):
-                if not pattern.search("\n".join(meaningful)):
+                hit = next((i for i in meaningful if pattern.search(i)), None)
+                if hit is None:
                     issues.append(Issue("warning", code, message, heading_line))
-    return issues
+                else:
+                    clues.append(Clue(kind, hit, heading_line))
+    return issues, clues
 
 
 def check_text(text: str, path: Path, max_lines: int = 200, freshness: bool = True) -> Report:
@@ -274,7 +299,8 @@ def check_text(text: str, path: Path, max_lines: int = 200, freshness: bool = Tr
                 )
 
     if freshness:
-        report.issues.extend(_freshness_warnings(lines, fenced, sections))
+        fresh_issues, report.clues = _freshness_warnings(lines, fenced, sections)
+        report.issues.extend(fresh_issues)
 
     if max_lines > 0 and len(lines) > max_lines:
         report.issues.append(

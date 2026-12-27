@@ -102,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
             for issue in report.issues:
                 location = f"{report.path}:{issue.line}" if issue.line else report.path
                 print(f"{location}: {issue.level} [{issue.code}] {issue.message}")
+            for clue in report.clues:
+                location = f"{report.path}:{clue.line}" if clue.line else report.path
+                print(f"{location}: clue [{clue.kind}] {clue.text}")
 
     failed = any(not r.ok for r in reports)
     if args.strict and any(r.warnings for r in reports):
